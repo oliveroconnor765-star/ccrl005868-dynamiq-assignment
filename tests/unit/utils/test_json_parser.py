@@ -250,3 +250,61 @@ def test_empty_json_object_and_array():
     # Just confirm that empty objects/arrays parse without error.
     assert parse_llm_json_output("{}") == {}
     assert parse_llm_json_output("[]") == []
+
+
+def test_literals_inside_double_quoted_strings_are_preserved():
+    # Literal words inside a double-quoted value must stay untouched, while a real
+    # boolean value is still converted to JSON.
+    response = '{"note": "Use True/False labels and None as text", "ok": True}'
+    expected_output = {"note": "Use True/False labels and None as text", "ok": True}
+    assert parse_llm_json_output(response) == expected_output
+
+
+def test_literals_inside_single_quoted_strings_are_preserved():
+    # Same guarantee for single-quoted strings (converted to double quotes first).
+    response = "{'note': 'True means yes, False means no, None means unknown', 'ok': False}"
+    expected_output = {
+        "note": "True means yes, False means no, None means unknown",
+        "ok": False,
+    }
+    assert parse_llm_json_output(response) == expected_output
+
+
+def test_literal_looking_string_value_vs_real_literal():
+    # A string value of "True"/"None" stays a string, while sibling bare literals
+    # (including ones nested in an array) are converted.
+    response = '{"label": "True", "flag": True, "items": ["None", None]}'
+    expected_output = {"label": "True", "flag": True, "items": ["None", None]}
+    assert parse_llm_json_output(response) == expected_output
+
+
+def test_literals_in_nested_arrays_and_objects():
+    response = """
+    {
+        "labels": ["True", "False", "None"],
+        "config": {
+            "enabled": True,
+            "fallback": None,
+            "description": "Set enabled to True or None to disable"
+        },
+        "flags": [True, False, None]
+    }
+    """
+    expected_output = {
+        "labels": ["True", "False", "None"],
+        "config": {
+            "enabled": True,
+            "fallback": None,
+            "description": "Set enabled to True or None to disable",
+        },
+        "flags": [True, False, None],
+    }
+    assert parse_llm_json_output(response) == expected_output
+
+
+def test_real_python_literals_are_converted():
+    # Bare literals outside strings are normalized to JSON equivalents.
+    response = "{'a': True, 'b': False, 'c': None}"
+    cleaned = clean_json_string(response)
+    assert cleaned == '{"a": true, "b": false, "c": null}'
+    assert json.loads(cleaned) == {"a": True, "b": False, "c": None}

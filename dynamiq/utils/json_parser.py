@@ -160,6 +160,44 @@ def _remove_comments_outside_strings(source: str) -> str:
     return "".join(result)
 
 
+# Compiled once: match a complete quoted string (to be preserved verbatim) OR a
+# Python literal token to be converted. The quoted-string alternatives are listed
+# first so the regex engine consumes entire strings before it can match any
+# True/False/None that happen to appear inside them.
+_PYTHON_LITERAL_PATTERN = re.compile(
+    r'"(?:\\.|[^"\\])*"'  # double-quoted string literal
+    r"|'(?:\\.|[^'\\])*'"  # single-quoted string literal
+    r"|\bTrue\b|\bFalse\b|\bNone\b"  # Python boolean/null literals
+)
+_PYTHON_LITERAL_REPLACEMENTS = {"True": "true", "False": "false", "None": "null"}
+
+
+def _replace_python_literals_outside_strings(json_str: str) -> str:
+    """
+    Replace Python boolean/null literals (True, False, None) with their JSON
+    equivalents (true, false, null), but only when they occur outside quoted
+    string literals.
+
+    Quoted strings (single- or double-quoted) are matched as whole tokens and
+    returned unchanged, so literal-looking words inside string values are
+    preserved.
+
+    Args:
+        json_str: The JSON-like string to normalize.
+
+    Returns:
+        The string with Python literals converted outside of quoted strings.
+    """
+
+    def _replace(match: Match[str]) -> str:
+        token = match.group(0)
+        # A matched quoted string is not a key in the map, so it passes through
+        # unchanged; only the bare literal tokens are substituted.
+        return _PYTHON_LITERAL_REPLACEMENTS.get(token, token)
+
+    return _PYTHON_LITERAL_PATTERN.sub(_replace, json_str)
+
+
 def single_quoted_replacer(match: Match[str]) -> str:
     """
     A helper function for clean_json_string to replace single-quoted JSON-like
@@ -189,7 +227,8 @@ def clean_json_string(json_str: str) -> str:
     2. Convert single-quoted string literals to double-quoted ones, preserving
        internal apostrophes.
     3. Replace Python-specific boolean/null literals (True, False, None) with their
-       JSON equivalents (true, false, null).
+       JSON equivalents (true, false, null), but only outside string literals so
+       that literal-looking words inside string values are preserved.
     4. Remove trailing commas in objects and arrays.
 
     Args:
@@ -205,10 +244,9 @@ def clean_json_string(json_str: str) -> str:
     pattern = r"'((?:\\'|[^'])*)'"
     json_str = re.sub(pattern, single_quoted_replacer, json_str)
 
-    # 3. Replace Python-specific boolean/null with JSON equivalents
-    json_str = re.sub(r"\bTrue\b", "true", json_str)
-    json_str = re.sub(r"\bFalse\b", "false", json_str)
-    json_str = re.sub(r"\bNone\b", "null", json_str)
+    # 3. Replace Python-specific boolean/null with JSON equivalents, but only
+    #    outside quoted strings so literal words inside string values are kept.
+    json_str = _replace_python_literals_outside_strings(json_str)
 
     # 4. Remove trailing commas before a closing bracket or brace
     json_str = re.sub(r",\s*(\]|\})", r"\1", json_str)
