@@ -250,3 +250,90 @@ def test_empty_json_object_and_array():
     # Just confirm that empty objects/arrays parse without error.
     assert parse_llm_json_output("{}") == {}
     assert parse_llm_json_output("[]") == []
+
+
+# ---------------------------------------------------------------------------
+# Regression tests: Python-literal normalisation must NOT alter quoted strings
+# ---------------------------------------------------------------------------
+
+
+def test_literals_inside_double_quoted_strings_preserved():
+    """True, False, None inside double-quoted values must remain as-is."""
+    response = '{"note": "Use True/False labels and None as text", "ok": True}'
+    result = parse_llm_json_output(response)
+    assert result["note"] == "Use True/False labels and None as text"
+    assert result["ok"] is True
+
+
+def test_literals_inside_single_quoted_strings_preserved():
+    """True, False, None inside single-quoted values must survive the
+    single→double quote conversion *and* the literal normalisation."""
+    response = "{'note': 'True, False, and None are Python literals', 'flag': False}"
+    result = parse_llm_json_output(response)
+    assert result["note"] == "True, False, and None are Python literals"
+    assert result["flag"] is False
+
+
+def test_literals_in_nested_structures():
+    """Literal words embedded in strings inside nested objects/arrays must
+    not be touched, while real Python literals at any depth are converted."""
+    response = """
+    {
+        "meta": {
+            "description": "True means active, None means unset",
+            "tags": ["True", "False", "None"]
+        },
+        "active": True,
+        "deleted": False,
+        "owner": None,
+        "nested_list": [True, False, None, "Keep True and False here"]
+    }
+    """
+    result = parse_llm_json_output(response)
+    assert result["meta"]["description"] == "True means active, None means unset"
+    assert result["meta"]["tags"] == ["True", "False", "None"]
+    assert result["active"] is True
+    assert result["deleted"] is False
+    assert result["owner"] is None
+    assert result["nested_list"] == [True, False, None, "Keep True and False here"]
+
+
+def test_real_python_literals_still_converted():
+    """Standalone True/False/None values (not inside strings) must still be
+    normalised to their JSON equivalents."""
+    response = """
+    {
+        "a": True,
+        "b": False,
+        "c": None
+    }
+    """
+    result = parse_llm_json_output(response)
+    assert result == {"a": True, "b": False, "c": None}
+
+
+def test_literals_in_strings_with_comments_and_trailing_commas():
+    """All cleanup features must cooperate without corrupting string content."""
+    response = """
+    {
+        // a comment
+        "label": "True is not true here", /* another comment */
+        "items": ["None", "False",],
+        "real_bool": True,
+        "real_null": None,
+    }
+    """
+    result = parse_llm_json_output(response)
+    assert result["label"] == "True is not true here"
+    assert result["items"] == ["None", "False"]
+    assert result["real_bool"] is True
+    assert result["real_null"] is None
+
+
+def test_escaped_quotes_with_literals_in_string():
+    """Strings containing escaped quotes alongside literal words must be
+    preserved correctly."""
+    response = r'{"msg": "She said \"True\" and \"None\"", "val": False}'
+    result = parse_llm_json_output(response)
+    assert result["msg"] == 'She said "True" and "None"'
+    assert result["val"] is False
